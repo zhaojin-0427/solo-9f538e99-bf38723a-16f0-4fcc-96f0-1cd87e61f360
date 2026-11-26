@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from . import MAX_NARRATIONS, SAMPLE_RATE
-from .audio import AudioFormatError, mix, read_wav, write_wav
+from .audio import AudioFormatError, mix, pcm_digest, read_wav, write_wav
 from .jobs import Job, JobStore
 from .schemas import Plan
 from .solver import (
@@ -18,6 +18,8 @@ from .solver import (
     ms_to_samples,
     solve,
 )
+from .verify_api import bind_store as bind_verify_store
+from .verify_api import router as verify_router
 
 app = FastAPI(
     title="口述影像声轨混音服务",
@@ -25,11 +27,15 @@ app = FastAPI(
         "上传 48kHz/16bit/单声道 PCM 原声 WAV、对白时段与最多 32 条口述"
         "（每条含长/短两版录音），服务自动选择版本与位置，使长版保留最多，"
         "输出混音 WAV 与排程清单。排不下全部口述时返回 422 且不生成混音。"
+        "另提供 POST /api/verify 回传核验：用 1~3 段采样参照对齐场地方回传版，"
+        "按清单逐条判定保留 / 漏混 / 有改动 / 无法判定。"
     ),
-    version="1.0.0",
+    version="1.1.0",
 )
 
 job_store = JobStore()
+bind_verify_store(job_store)
+app.include_router(verify_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -103,6 +109,8 @@ async def create_mix(
     except AudioFormatError as exc:
         raise BadRequest(str(exc)) from exc
 
+    # 制作时原声的 PCM 指纹：回传核验要求再次上传的原声与此完全一致
+    original_pcm_digest = pcm_digest(original_samples)
     total_length = original_samples.size
 
     clips: list[Clip] = []
@@ -200,6 +208,7 @@ async def create_mix(
         "channels": 1,
         "total_samples": total_length,
         "total_ms": total_length * 1000 // SAMPLE_RATE,
+        "original_pcm_sha256": original_pcm_digest,
         "dialogue_ms": [
             {"start_ms": s, "end_ms": e} for s, e in dialogue
         ],
@@ -214,6 +223,7 @@ async def create_mix(
         created_at=time.time(),
         mix_wav=mix_bytes,
         manifest=manifest,
+        original_pcm_digest=original_pcm_digest,
     )
     job_store.put(job)
     return {

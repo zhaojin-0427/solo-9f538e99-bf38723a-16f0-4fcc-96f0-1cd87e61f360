@@ -4,6 +4,7 @@
 相加后按 int16 范围限幅（饱和裁剪），原声其余采样与总长度保持不变。
 """
 
+import hashlib
 import io
 import wave
 
@@ -14,6 +15,16 @@ from . import CHANNELS, SAMPLE_RATE, SAMPLE_WIDTH_BYTES
 
 class AudioFormatError(ValueError):
     """音频格式不符合 48kHz/16bit/单声道 PCM WAV 要求。"""
+
+
+def pcm_digest(samples: np.ndarray) -> str:
+    """计算 PCM 采样的 SHA-256。
+
+    统一按小端 int16 字节计算，避免主机字节序或数组连续性造成歧义；
+    只哈希 PCM 数据，WAV 头/元信息不同不影响“PCM 是否相符”的判定。
+    """
+    canonical = np.asarray(samples, dtype="<i2")
+    return hashlib.sha256(canonical.tobytes()).hexdigest()
 
 
 def read_wav(data: bytes, *, label: str = "音频") -> np.ndarray:

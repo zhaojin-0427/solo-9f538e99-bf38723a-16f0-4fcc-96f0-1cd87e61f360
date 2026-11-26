@@ -14,6 +14,9 @@ class Job:
     created_at: float
     mix_wav: bytes
     manifest: dict
+    # 制作时原声 PCM（规范化为小端 int16 采样字节）的 SHA-256 指纹。
+    # 回传核验时上传的原声必须与此一致，否则拒绝核验。
+    original_pcm_digest: str = ""
 
 
 class JobStore:
